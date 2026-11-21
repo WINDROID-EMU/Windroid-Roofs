@@ -36,9 +36,28 @@ setupBuildEnv()
 		echo ""
 	fi
 
-	export PATH=/home/anthero/.local/bin:$INIT_PATH:$INIT_DIR/cache/android-ndk/toolchains/llvm/prebuilt/linux-x86_64/bin:$INIT_DIR/cache/mingw/bin
-	export BISON_PKGDATADIR=/home/anthero/.local/usr/share/bison
-	export M4=/home/anthero/.local/bin/m4
+	if [ -n "$LOCAL_TOOLS_DIR" ] && [ -d "$LOCAL_TOOLS_DIR" ]; then
+		LOCAL_TOOLS="$LOCAL_TOOLS_DIR"
+	elif [ -d "$INIT_DIR/../.local/usr" ]; then
+		LOCAL_TOOLS="$INIT_DIR/../.local/usr"
+	elif [ -d "$INIT_DIR/.local/usr" ]; then
+		LOCAL_TOOLS="$INIT_DIR/.local/usr"
+	elif [ -d "${HOME}/.local" ]; then
+		LOCAL_TOOLS="${HOME}/.local"
+	else
+		LOCAL_TOOLS="/usr"
+	fi
+
+	if [ -d "$LOCAL_TOOLS/bin" ]; then
+		export PATH=$LOCAL_TOOLS/bin:$INIT_PATH:$INIT_DIR/cache/android-ndk/toolchains/llvm/prebuilt/linux-x86_64/bin:$INIT_DIR/cache/mingw/bin
+		export BISON_PKGDATADIR=$LOCAL_TOOLS/share/bison
+		export M4=$LOCAL_TOOLS/bin/m4
+		[ -d "$LOCAL_TOOLS/lib/python3/dist-packages" ] && export PYTHONPATH="$LOCAL_TOOLS/lib/python3/dist-packages:${PYTHONPATH:-}"
+	else
+		export PATH=${HOME}/.local/bin:$INIT_PATH:$INIT_DIR/cache/android-ndk/toolchains/llvm/prebuilt/linux-x86_64/bin:$INIT_DIR/cache/mingw/bin
+		export BISON_PKGDATADIR=${HOME}/.local/usr/share/bison
+		export M4=${HOME}/.local/bin/m4
+	fi
 	export ANDROID_SDK="$1"
 	export CC=$ARCH-linux-android$ANDROID_SDK-clang
 	export CXX=$CC++
@@ -112,7 +131,11 @@ gitDownload()
 
 	git reset --hard $GIT_COMMIT
 	git checkout $GIT_COMMIT .
-	git submodule update --init --recursive
+	if [ -n "$GIT_SUBMODULES" ]; then
+		git submodule update --init $GIT_SUBMODULES
+	else
+		git submodule update --init --recursive
+	fi
 
 	cd ..
 }
@@ -122,7 +145,7 @@ setupPackage()
     local package=$1
 
     unset PKG_VER PKG_CATEGORY PKG_PRETTY_NAME PKG_DOWNLOADABLE
-	unset SRC_URL GIT_URL GIT_COMMIT
+	unset SRC_URL GIT_URL GIT_COMMIT GIT_SUBMODULES
 	unset HOST_BUILD_FOLDER HOST_BUILD_MAKE HOST_BUILD_CONFIGURE_ARGS HOST_BUILD_CFLAGS HOST_BUILD_CXXFLAGS HOST_BUILD_LDFLAGS
 	unset CONFIGURE_ARGS MESON_ARGS CMAKE_ARGS
 	unset CFLAGS CPPFLAGS LDFLAGS LIBS OVERRIDE_PREFIX OVERRIDE_PKG_CONFIG_PATH
@@ -175,10 +198,17 @@ setupPackage()
 
 	export PREFIX_DIR=$PREFIX
 
-	echo "export CFLAGS=\"$CFLAGS\" LIBS=\"$LIBS\" CPPFLAGS=\"$CPPFLAGS\" LDFLAGS=\"-Wl,-rpath="$PREFIX_DIR/lib" $LDFLAGS\"" > build.sh
+	echo "set -e" > build.sh
+	echo "export CFLAGS=\"$CFLAGS\" LIBS=\"$LIBS\" CPPFLAGS=\"$CPPFLAGS\" LDFLAGS=\"-Wl,-rpath="$PREFIX_DIR/lib" $LDFLAGS\"" >> build.sh
 	echo "export DESTDIR=\"$INIT_DIR/workdir/$package/destdir-pkg\"" >> build.sh
-	echo "export PATH=\"/home/anthero/.local/bin:\$PATH\"" >> build.sh
-	echo "export BISON_PKGDATADIR=\"/home/anthero/.local/usr/share/bison\" M4=\"/home/anthero/.local/bin/m4\"" >> build.sh
+	if [ -d "$LOCAL_TOOLS/bin" ]; then
+		echo "export PATH=\"$LOCAL_TOOLS/bin:\$PATH\"" >> build.sh
+		echo "export BISON_PKGDATADIR=\"$LOCAL_TOOLS/share/bison\" M4=\"$LOCAL_TOOLS/bin/m4\"" >> build.sh
+		[ -d "$LOCAL_TOOLS/lib/python3/dist-packages" ] && echo "export PYTHONPATH=\"$LOCAL_TOOLS/lib/python3/dist-packages:\$PYTHONPATH\"" >> build.sh
+	else
+		echo "export PATH=\"\${HOME}/.local/bin:\$PATH\"" >> build.sh
+		echo "export BISON_PKGDATADIR=\"\${HOME}/.local/usr/share/bison\" M4=\"\${HOME}/.local/bin/m4\"" >> build.sh
+	fi
 
 	if [ -n "$OVERRIDE_PREFIX" ]; then
 		PREFIX_DIR=$OVERRIDE_PREFIX
@@ -194,7 +224,7 @@ setupPackage()
 		if [ -n "$HOST_BUILD_CONFIGURE_ARGS" ]; then
 			echo "mkdir -p \"$HOST_BUILD_FOLDER\"" >> build.sh
 			echo "cd \"$HOST_BUILD_FOLDER\"" >> build.sh
-			echo "( export PATH=\"/home/anthero/.local/bin:\$PATH\"; export PKG_CONFIG_PATH=\"/home/anthero/.local/lib/pkgconfig\"; export BISON_PKGDATADIR=\"/home/anthero/.local/usr/share/bison\"; export M4=\"/home/anthero/.local/bin/m4\"; unset CC CXX CFLAGS CPPFLAGS LDFLAGS LIBS; ../configure $HOST_BUILD_CONFIGURE_ARGS && $HOST_BUILD_MAKE )" >> build.sh
+			echo "( export PATH=\"$LOCAL_TOOLS/bin:\${HOME}/.local/bin:\$PATH\"; export PKG_CONFIG_PATH=\"$LOCAL_TOOLS/lib/pkgconfig:\${HOME}/.local/lib/pkgconfig\"; export BISON_PKGDATADIR=\"$LOCAL_TOOLS/share/bison\"; export M4=\"$LOCAL_TOOLS/bin/m4\"; unset CC CXX CFLAGS CPPFLAGS LDFLAGS LIBS; ../configure $HOST_BUILD_CONFIGURE_ARGS && $HOST_BUILD_MAKE )" >> build.sh
 			echo 'cd "$OLDPWD"' >> build.sh
 		fi
 

@@ -9,9 +9,13 @@ echo "  WINDROID: Compilação do Wine 10.1 e Montagem do RootFS"
 echo "============================================================"
 
 # 1. Configurar variáveis de ambiente e ferramentas locais
-export PATH="/home/anthero/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
-export BISON_PKGDATADIR="/home/anthero/.local/usr/share/bison"
-export M4="/home/anthero/.local/bin/m4"
+LOCAL_TOOLS_DIR="${LOCAL_TOOLS_DIR:-$SCRIPT_DIR/../.local/usr}"
+export PATH="$LOCAL_TOOLS_DIR/bin:${HOME}/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+export BISON_PKGDATADIR="$LOCAL_TOOLS_DIR/share/bison"
+[ ! -d "$BISON_PKGDATADIR" ] && export BISON_PKGDATADIR="${HOME}/.local/usr/share/bison"
+export M4="$LOCAL_TOOLS_DIR/bin/m4"
+[ ! -x "$M4" ] && export M4="${HOME}/.local/bin/m4"
+export PYTHONPATH="$LOCAL_TOOLS_DIR/lib/python3/dist-packages:${PYTHONPATH:-}"
 
 # 2. Verificar dependências
 for tool in bison flex m4 make bwrap tar xz; do
@@ -23,10 +27,11 @@ done
 
 # 3. Garantir cache do NDK e MinGW
 if [ ! -d "$SCRIPT_DIR/cache/android-ndk" ]; then
-    if [ -d "/home/anthero/Android/Sdk/ndk/26.3.11579264" ]; then
+    LOCAL_NDK="${ANDROID_NDK_ROOT:-${ANDROID_HOME:-${HOME}/Android/Sdk}/ndk/26.3.11579264}"
+    if [ -d "$LOCAL_NDK" ]; then
         echo "Linkando Android NDK local para cache/android-ndk..."
         mkdir -p "$SCRIPT_DIR/cache"
-        ln -sfn "/home/anthero/Android/Sdk/ndk/26.3.11579264" "$SCRIPT_DIR/cache/android-ndk"
+        ln -sfn "$LOCAL_NDK" "$SCRIPT_DIR/cache/android-ndk"
     fi
 fi
 
@@ -55,6 +60,7 @@ echo "-> Executando build-all.sh (x86_64) no ambiente Bubblewrap..."
 
 bwrap --bind "$GUEST_ROOT" / \
       --bind "$SCRIPT_DIR/.." /windroid \
+      --bind /media /media \
       --bind /usr /usr \
       --bind /etc /etc \
       --bind /home /home \
@@ -64,10 +70,11 @@ bwrap --bind "$GUEST_ROOT" / \
       --dev-bind /dev /dev \
       --proc /proc \
       bash -c '
-        export PATH="/home/anthero/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
-        export PKG_CONFIG_PATH="/home/anthero/.local/lib/pkgconfig"
-        export BISON_PKGDATADIR="/home/anthero/.local/usr/share/bison"
-        export M4="/home/anthero/.local/bin/m4"
+        export PATH="/windroid/.local/usr/bin:${HOME}/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        export PYTHONPATH="/windroid/.local/usr/lib/python3/dist-packages:${PYTHONPATH:-}"
+        export PKG_CONFIG_PATH="/windroid/.local/usr/lib/pkgconfig:${HOME}/.local/lib/pkgconfig"
+        export BISON_PKGDATADIR="/windroid/.local/usr/share/bison"
+        export M4="/windroid/.local/usr/bin/m4"
         export REBUILD_PACKAGES="wine"
         cd /windroid/Windroid-Rootfs
         ./build-all.sh x86_64
@@ -83,6 +90,7 @@ echo "-> Montando o pacote RootFS final para aarch64..."
 
 bwrap --bind "$GUEST_ROOT" / \
       --bind "$SCRIPT_DIR/.." /windroid \
+      --bind /media /media \
       --bind /usr /usr \
       --bind /etc /etc \
       --bind /home /home \
@@ -92,9 +100,10 @@ bwrap --bind "$GUEST_ROOT" / \
       --dev-bind /dev /dev \
       --proc /proc \
       bash -c '
-        export PATH="/home/anthero/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
-        export BISON_PKGDATADIR="/home/anthero/.local/usr/share/bison"
-        export M4="/home/anthero/.local/bin/m4"
+        export PATH="/windroid/.local/usr/bin:${HOME}/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        export PYTHONPATH="/windroid/.local/usr/lib/python3/dist-packages:${PYTHONPATH:-}"
+        export BISON_PKGDATADIR="/windroid/.local/usr/share/bison"
+        export M4="/windroid/.local/usr/bin/m4"
         cd /windroid/Windroid-Rootfs
         ./create-rootfs-rat.sh aarch64
       '

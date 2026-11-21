@@ -1,0 +1,329 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 89765883f..c66c39f03 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -90,7 +90,7 @@ if (NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
+   message(FATAL_ERROR "Unsupported pointer size ${CMAKE_SIZEOF_VOID_P}."
+     " FEX only supports 64-bit (8-byte pointer) systems."
+     " If you believe this is in error, file an issue.")
+-elseif (NOT (WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux"))
++elseif (NOT (WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux" OR CMAKE_SYSTEM_NAME STREQUAL "Android"))
+   message(FATAL_ERROR "Unsupported system type ${CMAKE_SYSTEM_NAME}."
+     " FEX only supports Linux and Windows."
+     " If you believe this is in error, file an issue.")
+diff --git a/FEXCore/Source/CMakeLists.txt b/FEXCore/Source/CMakeLists.txt
+index 61385d2c3..2c0f0d9d8 100644
+--- a/FEXCore/Source/CMakeLists.txt
++++ b/FEXCore/Source/CMakeLists.txt
+@@ -288,11 +288,7 @@ function(AddLibrary Name Type)
+   add_library(${Name} ${Type} $<TARGET_OBJECTS:${PROJECT_NAME}_object>)
+   set_target_properties(${Name} PROPERTIES OUTPUT_NAME FEXCore)
+ 
+-  # During generation of the import library (dll.a), MinGW needs some extra
+-  # symbols from libraries such as fmt, which are propagated by FEXCore_Base
+-  if (MINGW)
+-    target_link_libraries(${Name} PRIVATE FEXCore_Base)
+-  endif()
++  target_link_libraries(${Name} PRIVATE FEXCore_Base)
+   AddDefaultOptionsToTarget(${Name})
+ endfunction()
+ 
+@@ -309,10 +305,10 @@ endif()
+ # Meta-library to link jemalloc libraries enabled in the build configuration.
+ # Only needed for targets that run emulation. For others, use JemallocDummy.
+ add_library(JemallocLibs STATIC Utils/AllocatorHooks.cpp)
++target_include_directories(JemallocLibs PRIVATE "${PROJECT_SOURCE_DIR}/include/")
+ if (ENABLE_FEX_ALLOCATOR)
+   target_compile_definitions(JemallocLibs PRIVATE ENABLE_FEX_ALLOCATOR=1)
+   target_link_libraries(JemallocLibs PUBLIC rpmalloc)
+-  target_include_directories(JemallocLibs PRIVATE "${PROJECT_SOURCE_DIR}/include/")
+ endif()
+ if (ENABLE_JEMALLOC_GLIBC_ALLOC)
+   set_source_files_properties(Interface/HLE/Thunks/Thunks.cpp
+diff --git a/FEXCore/Source/Utils/AllocatorHooks.cpp b/FEXCore/Source/Utils/AllocatorHooks.cpp
+index 63f84a824..08b42ab7b 100644
+--- a/FEXCore/Source/Utils/AllocatorHooks.cpp
++++ b/FEXCore/Source/Utils/AllocatorHooks.cpp
+@@ -230,7 +230,11 @@ void* memalign(size_t align, size_t s) {
+   return ::memalign(align, s);
+ }
+ void* valloc(size_t size) {
++#if defined(__ANDROID__)
++  return ::memalign(4096, size);
++#else
+   return ::valloc(size);
++#endif
+ }
+ int posix_memalign(void** r, size_t a, size_t s) {
+   return ::posix_memalign(r, a, s);
+diff --git a/FEXCore/Source/Utils/FileUtils.cpp b/FEXCore/Source/Utils/FileUtils.cpp
+index d3e62cacd..2dbf4a3fe 100644
+--- a/FEXCore/Source/Utils/FileUtils.cpp
++++ b/FEXCore/Source/Utils/FileUtils.cpp
+@@ -9,6 +9,12 @@
+ #include <dirent.h>
+ #include <fcntl.h>
+ #include <unistd.h>
++#if defined(__ANDROID__)
++#include <sys/syscall.h>
++static inline ssize_t getdents64(int fd, void *dirp, size_t count) {
++  return syscall(__NR_getdents64, fd, dirp, count);
++}
++#endif
+ #else
+ #include <windows.h>
+ #include <winnt.h>
+diff --git a/FEXCore/include/FEXCore/Utils/AtomicRef.h b/FEXCore/include/FEXCore/Utils/AtomicRef.h
+new file mode 100644
+index 000000000..5e316ac10
+--- /dev/null
++++ b/FEXCore/include/FEXCore/Utils/AtomicRef.h
+@@ -0,0 +1,77 @@
++// SPDX-License-Identifier: MIT
++#pragma once
++#include <atomic>
++#include <type_traits>
++
++#if !defined(__cpp_lib_atomic_ref)
++namespace std {
++template<typename T>
++struct atomic_ref {
++  static_assert(std::is_trivially_copyable_v<T>);
++  T* ptr;
++  explicit atomic_ref(T& obj) noexcept : ptr(&obj) {}
++  atomic_ref(const atomic_ref&) noexcept = default;
++  atomic_ref& operator=(const atomic_ref&) = delete;
++
++  T load(std::memory_order order = std::memory_order_seq_cst) const noexcept {
++    return __atomic_load_n(ptr, static_cast<int>(order));
++  }
++  void store(T val, std::memory_order order = std::memory_order_seq_cst) const noexcept {
++    __atomic_store_n(ptr, val, static_cast<int>(order));
++  }
++  T exchange(T val, std::memory_order order = std::memory_order_seq_cst) const noexcept {
++    return __atomic_exchange_n(ptr, val, static_cast<int>(order));
++  }
++  bool compare_exchange_strong(T& expected, T desired,
++                               std::memory_order success = std::memory_order_seq_cst,
++                               std::memory_order failure = std::memory_order_seq_cst) const noexcept {
++    return __atomic_compare_exchange_n(ptr, &expected, desired, false, static_cast<int>(success), static_cast<int>(failure));
++  }
++  bool compare_exchange_weak(T& expected, T desired,
++                             std::memory_order success = std::memory_order_seq_cst,
++                             std::memory_order failure = std::memory_order_seq_cst) const noexcept {
++    return __atomic_compare_exchange_n(ptr, &expected, desired, true, static_cast<int>(success), static_cast<int>(failure));
++  }
++  T fetch_add(T val, std::memory_order order = std::memory_order_seq_cst) const noexcept {
++    return __atomic_fetch_add(ptr, val, static_cast<int>(order));
++  }
++  T fetch_sub(T val, std::memory_order order = std::memory_order_seq_cst) const noexcept {
++    return __atomic_fetch_sub(ptr, val, static_cast<int>(order));
++  }
++  T fetch_and(T val, std::memory_order order = std::memory_order_seq_cst) const noexcept {
++    return __atomic_fetch_and(ptr, val, static_cast<int>(order));
++  }
++  T fetch_or(T val, std::memory_order order = std::memory_order_seq_cst) const noexcept {
++    return __atomic_fetch_or(ptr, val, static_cast<int>(order));
++  }
++  T fetch_xor(T val, std::memory_order order = std::memory_order_seq_cst) const noexcept {
++    return __atomic_fetch_xor(ptr, val, static_cast<int>(order));
++  }
++  operator T() const noexcept {
++    return load();
++  }
++  T operator=(T desired) const noexcept {
++    store(desired);
++    return desired;
++  }
++  T operator+=(T arg) const noexcept {
++    return fetch_add(arg) + arg;
++  }
++  T operator-=(T arg) const noexcept {
++    return fetch_sub(arg) - arg;
++  }
++  T operator++() const noexcept {
++    return fetch_add(1) + 1;
++  }
++  T operator++(int) const noexcept {
++    return fetch_add(1);
++  }
++  T operator--() const noexcept {
++    return fetch_sub(1) - 1;
++  }
++  T operator--(int) const noexcept {
++    return fetch_sub(1);
++  }
++};
++}
++#endif
+diff --git a/FEXCore/include/FEXCore/Utils/SHMStats.h b/FEXCore/include/FEXCore/Utils/SHMStats.h
+index c5844fe10..f76473669 100644
+--- a/FEXCore/include/FEXCore/Utils/SHMStats.h
++++ b/FEXCore/include/FEXCore/Utils/SHMStats.h
+@@ -3,6 +3,7 @@
+ #include <atomic>
+ #include <cstddef>
+ #include <cstdint>
++#include <FEXCore/Utils/AtomicRef.h>
+ 
+ #ifdef ARCHITECTURE_x86_64
+ #include <x86intrin.h>
+diff --git a/FEXCore/include/FEXCore/Utils/SpinWaitLock.h b/FEXCore/include/FEXCore/Utils/SpinWaitLock.h
+index af59a6efb..6022ce83e 100644
+--- a/FEXCore/include/FEXCore/Utils/SpinWaitLock.h
++++ b/FEXCore/include/FEXCore/Utils/SpinWaitLock.h
+@@ -6,6 +6,8 @@
+ #include <mutex>
+ #include <type_traits>
+ 
++#include <FEXCore/Utils/AtomicRef.h>
++
+ #include <FEXCore/fextl/functional.h>
+ #include <FEXCore/Utils/EnumUtils.h>
+ 
+diff --git a/FEXCore/include/FEXCore/fextl/functional.h b/FEXCore/include/FEXCore/fextl/functional.h
+index 8e8ed659a..fe439ad47 100644
+--- a/FEXCore/include/FEXCore/fextl/functional.h
++++ b/FEXCore/include/FEXCore/fextl/functional.h
+@@ -52,9 +52,11 @@ public:
+ 
+       // Third, assign the result to std::function, ensuring it's indeed
+       // allocation-free by checking for nothrow-constructibility
++#if !defined(__ANDROID__)
+       static_assert(noexcept(internal = std::move(wrapped_lambda)), "This implementation of std::function "
+                                                                     "does not support implementing "
+                                                                     "fextl::move_only_function");
++#endif
+       internal = std::move(wrapped_lambda);
+ 
+       // Finally, if a destructor must be called, generate a pointer to its destructor
+diff --git a/Scripts/NeedDisabledSVE.py b/Scripts/NeedDisabledSVE.py
+index 987eb56f8..60e7827b7 100755
+--- a/Scripts/NeedDisabledSVE.py
++++ b/Scripts/NeedDisabledSVE.py
+@@ -61,7 +61,7 @@ def main():
+     Features = GetCPUFeatures()
+ 
+     # If SVE is reported from cpuinfo just return.
+-    if "sve" in Features:
++    if Features and "sve" in Features:
+         return 0
+ 
+     if IsAffectedSnapdragon():
+diff --git a/Source/Common/FDUtils.h b/Source/Common/FDUtils.h
+index f4e1d6bb4..caf6f816b 100644
+--- a/Source/Common/FDUtils.h
++++ b/Source/Common/FDUtils.h
+@@ -7,6 +7,20 @@
+ #include <linux/limits.h>
+ #include <unistd.h>
+ 
++#if defined(__ANDROID__)
++#include <sys/syscall.h>
++#include <linux/memfd.h>
++#ifndef MFD_CLOEXEC
++#define MFD_CLOEXEC 0x0001U
++#endif
++#ifndef MFD_ALLOW_SEALING
++#define MFD_ALLOW_SEALING 0x0002U
++#endif
++static inline int memfd_create(const char *name, unsigned int flags) {
++  return syscall(__NR_memfd_create, name, flags);
++}
++#endif
++
+ namespace FEX {
+ 
+ [[nodiscard]]
+diff --git a/Source/Tools/FEXInterpreter/ELFCodeLoader.h b/Source/Tools/FEXInterpreter/ELFCodeLoader.h
+index 5850c83d5..fae7bf752 100644
+--- a/Source/Tools/FEXInterpreter/ELFCodeLoader.h
++++ b/Source/Tools/FEXInterpreter/ELFCodeLoader.h
+@@ -65,8 +65,8 @@ class ELFCodeLoader final : public FEX::CodeLoader {
+       }
+ 
+       had_pt_load = true;
+-      min_map_address = std::min(min_map_address, PAGE_START(it.p_vaddr));
+-      max_map_address = std::max(max_map_address, it.p_vaddr + it.p_memsz);
++      min_map_address = std::min<size_t>(min_map_address, PAGE_START(it.p_vaddr));
++      max_map_address = std::max<size_t>(max_map_address, it.p_vaddr + it.p_memsz);
+     }
+ 
+     if (!had_pt_load) {
+@@ -928,7 +928,7 @@ public:
+     }
+ 
+     RemapArgumentData(StackPointer + ArgumentOffset, ArgumentBackingSize);
+-#if defined(HAS_PROGRAM_INVOCATION_NAME) && HAS_PROGRAM_INVOCATION_NAME
++#if defined(HAS_PROGRAM_INVOCATION_NAME) && defined(__GLIBC__)
+     // Set the glibc invocation names to the process name.
+     // Mesa uses this to determine application profiles.
+     // Necessary when thunking is enabled otherwise mesa would only see FEX.
+diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/Seccomp/SeccompEmulator.cpp b/Source/Tools/LinuxEmulation/LinuxSyscalls/Seccomp/SeccompEmulator.cpp
+index 7b0e9f91c..4a7514c0f 100644
+--- a/Source/Tools/LinuxEmulation/LinuxSyscalls/Seccomp/SeccompEmulator.cpp
++++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/Seccomp/SeccompEmulator.cpp
+@@ -7,6 +7,7 @@ $end_info$
+ 
+ #include "LinuxSyscalls/Seccomp/BPFEmitter.h"
+ #include "LinuxSyscalls/Seccomp/SeccompEmulator.h"
++#include "Common/FDUtils.h"
+ 
+ #include "LinuxSyscalls/x32/Syscalls.h"
+ #include "LinuxSyscalls/x64/Syscalls.h"
+diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/SyscallsSMCTracking.cpp b/Source/Tools/LinuxEmulation/LinuxSyscalls/SyscallsSMCTracking.cpp
+index 94bdd378b..2e01e5a9a 100644
+--- a/Source/Tools/LinuxEmulation/LinuxSyscalls/SyscallsSMCTracking.cpp
++++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/SyscallsSMCTracking.cpp
+@@ -678,8 +678,8 @@ SyscallHandler::TrackMmap(FEXCore::Core::InternalThreadState* Thread, uint64_t a
+                 MinAddress = ProgramHeader.p_vaddr;
+                 MaxAddress = ProgramHeader.p_vaddr + ProgramHeader.p_memsz;
+               }
+-              MinAddress = std::min(MinAddress, ProgramHeader.p_vaddr);
+-              MaxAddress = std::max(MaxAddress, ProgramHeader.p_vaddr + ProgramHeader.p_memsz);
++              MinAddress = std::min<uint64_t>(MinAddress, ProgramHeader.p_vaddr);
++              MaxAddress = std::max<uint64_t>(MaxAddress, ProgramHeader.p_vaddr + ProgramHeader.p_memsz);
+             }
+           }
+           if (MaxAddress > MinAddress) {
+diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/ThreadManager.cpp b/Source/Tools/LinuxEmulation/LinuxSyscalls/ThreadManager.cpp
+index 69e10b3d2..64a132748 100644
+--- a/Source/Tools/LinuxEmulation/LinuxSyscalls/ThreadManager.cpp
++++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/ThreadManager.cpp
+@@ -17,6 +17,19 @@
+ #include <fcntl.h>
+ #include <git_version.h>
+ 
++#if defined(__ANDROID__)
++static inline int shm_open(const char *name, int oflag, mode_t mode) {
++  char path[PATH_MAX];
++  snprintf(path, sizeof(path), "/tmp/%s", name);
++  return open(path, oflag, mode);
++}
++static inline int shm_unlink(const char *name) {
++  char path[PATH_MAX];
++  snprintf(path, sizeof(path), "/tmp/%s", name);
++  return unlink(path);
++}
++#endif
++
+ namespace FEX::HLE {
+ 
+ ThreadManager::StatAlloc::StatAlloc() {
+diff --git a/Source/Tools/LinuxEmulation/VDSO_Emulation.cpp b/Source/Tools/LinuxEmulation/VDSO_Emulation.cpp
+index 50a9bae57..af0de890e 100644
+--- a/Source/Tools/LinuxEmulation/VDSO_Emulation.cpp
++++ b/Source/Tools/LinuxEmulation/VDSO_Emulation.cpp
+@@ -19,6 +19,12 @@
+ #include <array>
+ #include <dlfcn.h>
+ #include <elf.h>
++#ifndef ELF32_ST_VISIBILITY
++#define ELF32_ST_VISIBILITY(o) ((o) & 0x03)
++#endif
++#ifndef ELF64_ST_VISIBILITY
++#define ELF64_ST_VISIBILITY(o) ((o) & 0x03)
++#endif
+ #include <fcntl.h>
+ #include <filesystem>
+ #include <sys/auxv.h>

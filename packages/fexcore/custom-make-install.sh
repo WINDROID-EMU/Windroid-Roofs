@@ -3,7 +3,13 @@ mkdir -p $DESTDIR/$PREFIX/etc/fex-emu
 mkdir -p $DESTDIR/$PREFIX/lib/wine/aarch64-unix
 mkdir -p $DESTDIR/$PREFIX/lib/wine/aarch64-windows
 
-# Binarios FEX
+# Binarios FEX reais
+if [ -f "Bin/FEX" ]; then
+    cp -f Bin/FEX $DESTDIR/$PREFIX/bin/
+elif [ -f "FEX" ]; then
+    cp -f FEX $DESTDIR/$PREFIX/bin/
+fi
+
 if [ -f "Bin/FEXInterpreter" ]; then
     cp -f Bin/FEXInterpreter $DESTDIR/$PREFIX/bin/
 elif [ -f "FEXInterpreter" ]; then
@@ -16,7 +22,13 @@ elif [ -f "FEXServer" ]; then
     cp -f FEXServer $DESTDIR/$PREFIX/bin/
 fi
 
-# FEXLoader launcher script com suporte a execucao ELF x86_64 via box64 no Android ARM64
+if [ -f "Bin/FEXBash" ]; then
+    cp -f Bin/FEXBash $DESTDIR/$PREFIX/bin/
+elif [ -f "FEXBash" ]; then
+    cp -f FEXBash $DESTDIR/$PREFIX/bin/
+fi
+
+# FEXLoader launcher script real para FEX (executa o emulador FEX de verdade)
 cat << 'EOF' > $DESTDIR/$PREFIX/bin/FEXLoader
 #!/bin/sh
 export FEX_ROOTFS="${FEX_ROOTFS:-/data/data/com.windroid.emu/files/usr}"
@@ -26,29 +38,39 @@ if [ "$1" = "--" ]; then
     shift
 fi
 
-BOX64_BIN=""
-if command -v box64 >/dev/null 2>&1; then
-    BOX64_BIN="$(command -v box64)"
+FEX_BIN=""
+if command -v FEX >/dev/null 2>&1; then
+    FEX_BIN="$(command -v FEX)"
 fi
 
-if [ -z "$BOX64_BIN" ] || [ ! -x "$BOX64_BIN" ]; then
-    for candidate in /data/data/com.windroid.emu/files/packages/Box64*/files/usr/bin/box64; do
+if [ -z "$FEX_BIN" ] || [ ! -x "$FEX_BIN" ]; then
+    for candidate in /data/data/com.windroid.emu/files/packages/FEXCore*/files/usr/bin/FEX \
+                     /data/data/com.windroid.emu/files/packages/fexcore*/files/usr/bin/FEX \
+                     /data/data/com.windroid.emu/files/usr/bin/FEX; do
         if [ -x "$candidate" ]; then
-            BOX64_BIN="$candidate"
+            FEX_BIN="$candidate"
             break
         fi
     done
 fi
 
-if [ -n "$BOX64_BIN" ] && [ -x "$BOX64_BIN" ]; then
-    exec "$BOX64_BIN" "$@"
+if [ -n "$FEX_BIN" ] && [ -x "$FEX_BIN" ]; then
+    exec "$FEX_BIN" "$@"
+elif [ -x "/data/data/com.windroid.emu/files/usr/bin/FEXInterpreter" ]; then
+    exec "/data/data/com.windroid.emu/files/usr/bin/FEXInterpreter" "$@"
 else
     exec "$@"
 fi
 EOF
 chmod +x $DESTDIR/$PREFIX/bin/FEXLoader
-ln -sf FEXLoader $DESTDIR/$PREFIX/bin/FEXInterpreter 2>/dev/null || true
-ln -sf FEXLoader $DESTDIR/$PREFIX/bin/FEX 2>/dev/null || true
+
+if [ ! -f "$DESTDIR/$PREFIX/bin/FEX" ]; then
+    echo "ERROR: FEX binary not found! Build failed to produce Bin/FEX."
+    exit 1
+fi
+if [ ! -f "$DESTDIR/$PREFIX/bin/FEXInterpreter" ]; then
+    ln -sf FEXLoader $DESTDIR/$PREFIX/bin/FEXInterpreter 2>/dev/null || true
+fi
 
 # Copia de bibliotecas WoW64 / ARM64EC caso geradas pelo build
 find . -name "lib*fex*.so" -exec cp -f {} $DESTDIR/$PREFIX/lib/wine/aarch64-unix/ \; 2>/dev/null || true
