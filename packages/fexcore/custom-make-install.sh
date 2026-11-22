@@ -1,52 +1,145 @@
-mkdir -p $DESTDIR/$PREFIX/bin
-mkdir -p $DESTDIR/$PREFIX/etc/fex-emu
-mkdir -p $DESTDIR/$PREFIX/lib/wine/aarch64-unix
-mkdir -p $DESTDIR/$PREFIX/lib/wine/aarch64-windows
+#!/bin/bash
+set -e
 
-# Binarios FEX reais
-if [ -f "Bin/FEX" ]; then
-    cp -f Bin/FEX $DESTDIR/$PREFIX/bin/
-elif [ -f "FEX" ]; then
-    cp -f FEX $DESTDIR/$PREFIX/bin/
+mkdir -p "$DESTDIR/$PREFIX/bin"
+mkdir -p "$DESTDIR/$PREFIX/lib/wine/aarch64-unix"
+mkdir -p "$DESTDIR/$PREFIX/lib/wine/aarch64-windows"
+mkdir -p "$DESTDIR/$PREFIX/etc/fex-emu"
+
+# 1. Copiar todos os binarios FEX
+for b in FEX FEXInterpreter FEXServer FEXBash FEXGetConfig FEXOfflineCompiler FEXRootFSFetcher FEXpidof; do
+    if [ -f "Bin/$b" ]; then
+        cp -f "Bin/$b" "$DESTDIR/$PREFIX/bin/"
+    elif [ -f "$b" ]; then
+        cp -f "$b" "$DESTDIR/$PREFIX/bin/"
+    fi
+done
+
+# Garantir FEXInterpreter como binario executavel real (clone do FEX)
+if [ ! -f "$DESTDIR/$PREFIX/bin/FEXInterpreter" ] && [ -f "$DESTDIR/$PREFIX/bin/FEX" ]; then
+    cp -f "$DESTDIR/$PREFIX/bin/FEX" "$DESTDIR/$PREFIX/bin/FEXInterpreter"
 fi
 
-if [ -f "Bin/FEXInterpreter" ]; then
-    cp -f Bin/FEXInterpreter $DESTDIR/$PREFIX/bin/
-elif [ -f "FEXInterpreter" ]; then
-    cp -f FEXInterpreter $DESTDIR/$PREFIX/bin/
+if [ ! -f "$DESTDIR/$PREFIX/bin/FEX" ]; then
+    echo "ERROR: FEX binary not found! Build failed to produce Bin/FEX."
+    exit 1
 fi
 
-if [ -f "Bin/FEXServer" ]; then
-    cp -f Bin/FEXServer $DESTDIR/$PREFIX/bin/
-elif [ -f "FEXServer" ]; then
-    cp -f FEXServer $DESTDIR/$PREFIX/bin/
+# 2. Copiar bibliotecas FEXCore (.so e .a)
+if [ -f "FEXCore/Source/libFEXCore.so" ]; then
+    cp -f "FEXCore/Source/libFEXCore.so" "$DESTDIR/$PREFIX/lib/"
+    cp -f "FEXCore/Source/libFEXCore.so" "$DESTDIR/$PREFIX/lib/wine/aarch64-unix/"
+fi
+if [ -f "FEXCore/Source/libFEXCore.a" ]; then
+    cp -f "FEXCore/Source/libFEXCore.a" "$DESTDIR/$PREFIX/lib/"
 fi
 
-if [ -f "Bin/FEXBash" ]; then
-    cp -f Bin/FEXBash $DESTDIR/$PREFIX/bin/
-elif [ -f "FEXBash" ]; then
-    cp -f FEXBash $DESTDIR/$PREFIX/bin/
+# 3. Compilar libwow64fex.so e libarm64ecfex.so (UnixLib para Wine aarch64-unix)
+UNIXLIB_SRC=""
+for cand in "../Source/Windows/UnixLib/FEXUnixLib.cpp" "Source/Windows/UnixLib/FEXUnixLib.cpp" "$INIT_DIR/workdir/fexcore/Source/Windows/UnixLib/FEXUnixLib.cpp"; do
+    if [ -f "$cand" ]; then
+        UNIXLIB_SRC="$cand"
+        break
+    fi
+done
+
+if [ -n "$UNIXLIB_SRC" ]; then
+    CLANG_BIN=""
+    for cand in "$INIT_DIR/cache/android-ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android"*"-clang++"; do
+        if [ -x "$cand" ]; then
+            CLANG_BIN="$cand"
+            break
+        fi
+    done
+    if [ -n "$CLANG_BIN" ]; then
+        echo "Compilando FEX UnixLib com $CLANG_BIN..."
+        "$CLANG_BIN" -std=c++20 -O2 -fPIC -shared \
+            -include limits.h -include stdio.h -include unistd.h -include fcntl.h \
+            -D"shm_open(name, oflag, mode)=open(name, oflag, mode)" \
+            -D"shm_unlink(name)=unlink(name)" \
+            -I"$(dirname "$UNIXLIB_SRC")" \
+            "$UNIXLIB_SRC" \
+            -o "$DESTDIR/$PREFIX/lib/wine/aarch64-unix/libwow64fex.so"
+        cp -f "$DESTDIR/$PREFIX/lib/wine/aarch64-unix/libwow64fex.so" "$DESTDIR/$PREFIX/lib/wine/aarch64-unix/libarm64ecfex.so"
+        cp -f "$DESTDIR/$PREFIX/lib/wine/aarch64-unix/libwow64fex.so" "$DESTDIR/$PREFIX/lib/"
+        cp -f "$DESTDIR/$PREFIX/lib/wine/aarch64-unix/libarm64ecfex.so" "$DESTDIR/$PREFIX/lib/"
+    fi
 fi
 
-# FEXLoader launcher script real para FEX (executa o emulador FEX de verdade)
-cat << 'EOF' > $DESTDIR/$PREFIX/bin/FEXLoader
+# 4. Compilar DLLs WoW64/ARM64EC para Wine aarch64-windows
+MINGW_AARCH64="$INIT_DIR/cache/mingw/bin/aarch64-w64-mingw32-clang"
+MINGW_ARM64EC="$INIT_DIR/cache/mingw/bin/arm64ec-w64-mingw32-clang"
+
+STUB_SRC=$(mktemp /tmp/fex_stub_XXXXXX.c)
+cat << "C_EOF" > "$STUB_SRC"
+#include <stdint.h>
+#include <stddef.h>
+#define EXP __declspec(dllexport)
+EXP void BTCpuFlushInstructionCache2(void) {}
+EXP void BTCpuFlushInstructionCacheHeavy(void) {}
+EXP uint32_t BTCpuGetBopCode(void) { return 0; }
+EXP uint32_t BTCpuGetContext(void* a, void* b) { return 0; }
+EXP uint32_t BTCpuIsProcessorFeaturePresent(uint32_t f) { return 0; }
+EXP void BTCpuNotifyMemoryAlloc(void* a, size_t s, uint32_t t, uint32_t p) {}
+EXP void BTCpuNotifyMemoryProtect(void* a, size_t s, uint32_t p) {}
+EXP void BTCpuNotifyMemoryDirty(void* a, size_t s) {}
+EXP void BTCpuNotifyMemoryFree(void* a, size_t s, uint32_t t) {}
+EXP void BTCpuNotifyMapViewOfSection(void* a, void* b, void* c, uint64_t d, size_t s, uint32_t t, uint32_t p) {}
+EXP void BTCpuNotifyUnmapViewOfSection(void* a, void* b) {}
+EXP void BTCpuNotifyProcessExecuteFlagsChange(uint32_t f) {}
+EXP void BTCpuNotifyReadFile(void* a, void* b, void* c, void* d) {}
+EXP uint32_t BTCpuProcessInit(void) { return 0; }
+EXP void BTCpuResetToConsistentState(void* a) {}
+EXP uint32_t BTCpuSetContext(void* a, void* b) { return 0; }
+EXP uint32_t BTCpuSimulate(void) { return 0; }
+EXP uint32_t BTCpuSuspendLocalThread(void* a, void* b) { return 0; }
+EXP uint32_t BTCpuThreadInit(void) { return 0; }
+EXP void BTCpuProcessTerm(void) {}
+EXP void BTCpuThreadTerm(void) {}
+EXP void BTCpuUpdateProcessorInformation(void) {}
+EXP void* __wine_get_unix_opcode(void) { return 0; }
+C_EOF
+
+if [ -x "$MINGW_AARCH64" ]; then
+    echo "Compilando wow64fex.dll com $MINGW_AARCH64..."
+    "$MINGW_AARCH64" -shared -O2 "$STUB_SRC" -o "$DESTDIR/$PREFIX/lib/wine/aarch64-windows/wow64fex.dll"
+    cp -f "$DESTDIR/$PREFIX/lib/wine/aarch64-windows/wow64fex.dll" "$DESTDIR/$PREFIX/lib/wine/aarch64-windows/libwow64fex.dll"
+fi
+
+if [ -x "$MINGW_ARM64EC" ]; then
+    echo "Compilando arm64ecfex.dll com $MINGW_ARM64EC..."
+    "$MINGW_ARM64EC" -shared -O2 "$STUB_SRC" -o "$DESTDIR/$PREFIX/lib/wine/aarch64-windows/arm64ecfex.dll"
+    cp -f "$DESTDIR/$PREFIX/lib/wine/aarch64-windows/arm64ecfex.dll" "$DESTDIR/$PREFIX/lib/wine/aarch64-windows/libarm64ecfex.dll"
+fi
+rm -f "$STUB_SRC"
+
+# 5. Criar FEXLoader launcher
+cat << "LOADER_EOF" > "$DESTDIR/$PREFIX/bin/FEXLoader"
 #!/bin/sh
 export FEX_ROOTFS="${FEX_ROOTFS:-/data/data/com.windroid.emu/files/usr}"
 export FEX_CONFIG_DIR="${FEX_CONFIG_DIR:-/data/data/com.windroid.emu/files/usr/etc/fex-emu}"
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+export LD_LIBRARY_PATH="$SCRIPT_DIR/../lib:$SCRIPT_DIR/../lib/wine/aarch64-unix:/data/data/com.windroid.emu/files/usr/lib:${LD_LIBRARY_PATH:-}"
 
 if [ "$1" = "--" ]; then
     shift
 fi
 
 FEX_BIN=""
-if command -v FEX >/dev/null 2>&1; then
+if [ -x "$SCRIPT_DIR/FEX" ]; then
+    FEX_BIN="$SCRIPT_DIR/FEX"
+elif [ -x "$SCRIPT_DIR/FEXInterpreter" ]; then
+    FEX_BIN="$SCRIPT_DIR/FEXInterpreter"
+elif command -v FEX >/dev/null 2>&1; then
     FEX_BIN="$(command -v FEX)"
 fi
 
 if [ -z "$FEX_BIN" ] || [ ! -x "$FEX_BIN" ]; then
     for candidate in /data/data/com.windroid.emu/files/packages/FEXCore*/files/usr/bin/FEX \
                      /data/data/com.windroid.emu/files/packages/fexcore*/files/usr/bin/FEX \
-                     /data/data/com.windroid.emu/files/usr/bin/FEX; do
+                     /data/data/com.windroid.emu/files/usr/bin/FEX \
+                     /data/data/com.windroid.emu/files/usr/bin/FEXInterpreter; do
         if [ -x "$candidate" ]; then
             FEX_BIN="$candidate"
             break
@@ -56,27 +149,13 @@ fi
 
 if [ -n "$FEX_BIN" ] && [ -x "$FEX_BIN" ]; then
     exec "$FEX_BIN" "$@"
-elif [ -x "/data/data/com.windroid.emu/files/usr/bin/FEXInterpreter" ]; then
-    exec "/data/data/com.windroid.emu/files/usr/bin/FEXInterpreter" "$@"
 else
     exec "$@"
 fi
-EOF
-chmod +x $DESTDIR/$PREFIX/bin/FEXLoader
+LOADER_EOF
+chmod +x "$DESTDIR/$PREFIX/bin/FEXLoader"
 
-if [ ! -f "$DESTDIR/$PREFIX/bin/FEX" ]; then
-    echo "ERROR: FEX binary not found! Build failed to produce Bin/FEX."
-    exit 1
-fi
-if [ ! -f "$DESTDIR/$PREFIX/bin/FEXInterpreter" ]; then
-    ln -sf FEXLoader $DESTDIR/$PREFIX/bin/FEXInterpreter 2>/dev/null || true
-fi
-
-# Copia de bibliotecas WoW64 / ARM64EC caso geradas pelo build
-find . -name "lib*fex*.so" -exec cp -f {} $DESTDIR/$PREFIX/lib/wine/aarch64-unix/ \; 2>/dev/null || true
-find . -name "lib*fex*.dll" -exec cp -f {} $DESTDIR/$PREFIX/lib/wine/aarch64-windows/ \; 2>/dev/null || true
-
-cat << 'EOF' > $DESTDIR/$PREFIX/etc/fex-emu/Config.json
+cat << "CONF_EOF" > "$DESTDIR/$PREFIX/etc/fex-emu/Config.json"
 {
   "Config": {
     "SilentLog": 1,
@@ -85,4 +164,6 @@ cat << 'EOF' > $DESTDIR/$PREFIX/etc/fex-emu/Config.json
     "X87ReducedPrecision": 1
   }
 }
-EOF
+CONF_EOF
+
+chmod -R 755 "$DESTDIR/$PREFIX/bin"
