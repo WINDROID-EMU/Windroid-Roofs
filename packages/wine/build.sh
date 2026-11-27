@@ -19,7 +19,7 @@ elif [ -d "$INIT_DIR/../Windroid-wine" ]; then
 else
     GIT_URL="https://github.com/WINDROID-EMU/Windroid-wine.git"
 fi
-GIT_COMMIT="28e0f271e18f7f9fb53f27a214c3dc8ed787a58f"
+GIT_COMMIT="93dec5c4c7244f69bf82d973189d2c83da3237ff"
 HOST_BUILD_CONFIGURE_ARGS="--enable-win64 --without-x --without-freetype"
 HOST_BUILD_FOLDER="$INIT_DIR/workdir/$package/wine-tools"
 HOST_BUILD_MAKE="make -j $(nproc) __tooldeps__ nls/all"
