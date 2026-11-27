@@ -224,7 +224,7 @@ setupPackage()
 		if [ -n "$HOST_BUILD_CONFIGURE_ARGS" ]; then
 			echo "mkdir -p \"$HOST_BUILD_FOLDER\"" >> build.sh
 			echo "cd \"$HOST_BUILD_FOLDER\"" >> build.sh
-			echo "( export PATH=\"$LOCAL_TOOLS/bin:\${HOME}/.local/bin:\$PATH\"; export PKG_CONFIG_PATH=\"$LOCAL_TOOLS/lib/pkgconfig:\${HOME}/.local/lib/pkgconfig\"; export BISON_PKGDATADIR=\"$LOCAL_TOOLS/share/bison\"; export M4=\"$LOCAL_TOOLS/bin/m4\"; unset CC CXX CFLAGS CPPFLAGS LDFLAGS LIBS; ../configure $HOST_BUILD_CONFIGURE_ARGS && $HOST_BUILD_MAKE )" >> build.sh
+			echo "( export PATH=\"$LOCAL_TOOLS/bin:\${HOME}/.local/bin:\$PATH\"; export PKG_CONFIG_PATH=\"$LOCAL_TOOLS/lib/pkgconfig:\${HOME}/.local/lib/pkgconfig\"; export BISON_PKGDATADIR=\"$LOCAL_TOOLS/share/bison\"; export M4=\"$LOCAL_TOOLS/bin/m4\"; unset PKG_CONFIG_LIBDIR CC CXX CFLAGS CPPFLAGS LDFLAGS LIBS; ../configure $HOST_BUILD_CONFIGURE_ARGS && $HOST_BUILD_MAKE )" >> build.sh
 			echo 'cd "$OLDPWD"' >> build.sh
 		fi
 
