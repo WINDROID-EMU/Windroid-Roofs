@@ -12,7 +12,13 @@ else
     WINE_MINGW="gcc"
 fi
 
-GIT_URL="${LOCAL_WINE_SRC:-$INIT_DIR/../Windroid-wine}"
+if [ -n "${LOCAL_WINE_SRC:-}" ]; then
+    GIT_URL="$LOCAL_WINE_SRC"
+elif [ -d "$INIT_DIR/../Windroid-wine" ]; then
+    GIT_URL="$INIT_DIR/../Windroid-wine"
+else
+    GIT_URL="https://github.com/WINDROID-EMU/Windroid-wine.git"
+fi
 GIT_COMMIT="28e0f271e18f7f9fb53f27a214c3dc8ed787a58f"
 HOST_BUILD_CONFIGURE_ARGS="--enable-win64 --without-x --without-freetype"
 HOST_BUILD_FOLDER="$INIT_DIR/workdir/$package/wine-tools"
