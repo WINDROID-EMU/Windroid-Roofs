@@ -1,0 +1,16 @@
+diff --git a/dlls/ntdll/unix/virtual.c b/dlls/ntdll/unix/virtual.c
+index ab90c0f1000..d185d90df08 100644
+--- a/dlls/ntdll/unix/virtual.c
++++ b/dlls/ntdll/unix/virtual.c
+@@ -2872,7 +2872,11 @@ static NTSTATUS map_image_into_view( struct file_view *view, const WCHAR *filena
+             end < file_start ||
+             map_file_into_view( view, fd, sec->VirtualAddress, file_size, file_start,
+                                 VPROT_COMMITTED | VPROT_READ | VPROT_WRITECOPY,
++#ifdef __ANDROID__
++                                removable || (sec->Characteristics & IMAGE_SCN_MEM_EXECUTE) ) != STATUS_SUCCESS)
++#else
+                                 removable ) != STATUS_SUCCESS)
++#endif
+         {
+             ERR_(module)( "Could not map %s section %.8s, file probably truncated\n",
+                           debugstr_w(filename), sec->Name );

@@ -66,52 +66,53 @@ if [ -n "$UNIXLIB_SRC" ]; then
     fi
 fi
 
-# 4. Compilar DLLs WoW64/ARM64EC para Wine aarch64-windows
-MINGW_AARCH64="$INIT_DIR/cache/mingw/bin/aarch64-w64-mingw32-clang"
-MINGW_ARM64EC="$INIT_DIR/cache/mingw/bin/arm64ec-w64-mingw32-clang"
+# 4. Compilar DLLs WoW64/ARM64EC reais do FEX-2611 para Wine aarch64-windows
+MINGW_BIN_DIR="$INIT_DIR/cache/mingw/bin"
+FEX_SRC_DIR="$INIT_DIR/workdir/fexcore"
 
-STUB_SRC=$(mktemp /tmp/fex_stub_XXXXXX.c)
-cat << "C_EOF" > "$STUB_SRC"
-#include <stdint.h>
-#include <stddef.h>
-#define EXP __declspec(dllexport)
-EXP void BTCpuFlushInstructionCache2(void) {}
-EXP void BTCpuFlushInstructionCacheHeavy(void) {}
-EXP uint32_t BTCpuGetBopCode(void) { return 0; }
-EXP uint32_t BTCpuGetContext(void* a, void* b) { return 0; }
-EXP uint32_t BTCpuIsProcessorFeaturePresent(uint32_t f) { return 0; }
-EXP void BTCpuNotifyMemoryAlloc(void* a, size_t s, uint32_t t, uint32_t p) {}
-EXP void BTCpuNotifyMemoryProtect(void* a, size_t s, uint32_t p) {}
-EXP void BTCpuNotifyMemoryDirty(void* a, size_t s) {}
-EXP void BTCpuNotifyMemoryFree(void* a, size_t s, uint32_t t) {}
-EXP void BTCpuNotifyMapViewOfSection(void* a, void* b, void* c, uint64_t d, size_t s, uint32_t t, uint32_t p) {}
-EXP void BTCpuNotifyUnmapViewOfSection(void* a, void* b) {}
-EXP void BTCpuNotifyProcessExecuteFlagsChange(uint32_t f) {}
-EXP void BTCpuNotifyReadFile(void* a, void* b, void* c, void* d) {}
-EXP uint32_t BTCpuProcessInit(void) { return 0; }
-EXP void BTCpuResetToConsistentState(void* a) {}
-EXP uint32_t BTCpuSetContext(void* a, void* b) { return 0; }
-EXP uint32_t BTCpuSimulate(void) { return 0; }
-EXP uint32_t BTCpuSuspendLocalThread(void* a, void* b) { return 0; }
-EXP uint32_t BTCpuThreadInit(void) { return 0; }
-EXP void BTCpuProcessTerm(void) {}
-EXP void BTCpuThreadTerm(void) {}
-EXP void BTCpuUpdateProcessorInformation(void) {}
-EXP void* __wine_get_unix_opcode(void) { return 0; }
-C_EOF
-
-if [ -x "$MINGW_AARCH64" ]; then
-    echo "Compilando wow64fex.dll com $MINGW_AARCH64..."
-    "$MINGW_AARCH64" -shared -O2 "$STUB_SRC" -o "$DESTDIR/$PREFIX/lib/wine/aarch64-windows/wow64fex.dll"
-    cp -f "$DESTDIR/$PREFIX/lib/wine/aarch64-windows/wow64fex.dll" "$DESTDIR/$PREFIX/lib/wine/aarch64-windows/libwow64fex.dll"
+if [ -x "$MINGW_BIN_DIR/aarch64-w64-mingw32-clang++" ] && [ -f "$FEX_SRC_DIR/Data/CMake/toolchain_mingw.cmake" ]; then
+    echo "Compilando wow64fex.dll real com aarch64-w64-mingw32..."
+    BUILD_WOW64="$FEX_SRC_DIR/build_windows_wow64"
+    rm -rf "$BUILD_WOW64"
+    PATH="$MINGW_BIN_DIR:$PATH" cmake -S "$FEX_SRC_DIR" -B "$BUILD_WOW64" \
+        -DCMAKE_TOOLCHAIN_FILE="$FEX_SRC_DIR/Data/CMake/toolchain_mingw.cmake" \
+        -DMINGW_TRIPLE=aarch64-w64-mingw32 \
+        -DCMAKE_AR="$MINGW_BIN_DIR/aarch64-w64-mingw32-ar" \
+        -DCMAKE_RANLIB="$MINGW_BIN_DIR/aarch64-w64-mingw32-ranlib" \
+        -DCMAKE_DLLTOOL="$MINGW_BIN_DIR/aarch64-w64-mingw32-dlltool" \
+        -DCMAKE_BUILD_TYPE=Release \
+        -DBUILD_FEXCONFIG=FALSE \
+        -DENABLE_LTO=FALSE \
+        -DBUILD_TESTS=FALSE \
+        -DBUILD_TESTING=FALSE \
+        -DBUILD_THUNKS=FALSE \
+        -DENABLE_ASSERTIONS=FALSE
+    PATH="$MINGW_BIN_DIR:$PATH" cmake --build "$BUILD_WOW64" --target wow64fex -j"$(nproc)"
+    cp -f "$BUILD_WOW64/Bin/libwow64fex.dll" "$DESTDIR/$PREFIX/lib/wine/aarch64-windows/wow64fex.dll"
+    cp -f "$BUILD_WOW64/Bin/libwow64fex.dll" "$DESTDIR/$PREFIX/lib/wine/aarch64-windows/libwow64fex.dll"
 fi
 
-if [ -x "$MINGW_ARM64EC" ]; then
-    echo "Compilando arm64ecfex.dll com $MINGW_ARM64EC..."
-    "$MINGW_ARM64EC" -shared -O2 "$STUB_SRC" -o "$DESTDIR/$PREFIX/lib/wine/aarch64-windows/arm64ecfex.dll"
-    cp -f "$DESTDIR/$PREFIX/lib/wine/aarch64-windows/arm64ecfex.dll" "$DESTDIR/$PREFIX/lib/wine/aarch64-windows/libarm64ecfex.dll"
+if [ -x "$MINGW_BIN_DIR/arm64ec-w64-mingw32-clang++" ] && [ -f "$FEX_SRC_DIR/Data/CMake/toolchain_mingw.cmake" ]; then
+    echo "Compilando arm64ecfex.dll real com arm64ec-w64-mingw32..."
+    BUILD_ARM64EC="$FEX_SRC_DIR/build_windows_arm64ec"
+    rm -rf "$BUILD_ARM64EC"
+    PATH="$MINGW_BIN_DIR:$PATH" cmake -S "$FEX_SRC_DIR" -B "$BUILD_ARM64EC" \
+        -DCMAKE_TOOLCHAIN_FILE="$FEX_SRC_DIR/Data/CMake/toolchain_mingw.cmake" \
+        -DMINGW_TRIPLE=arm64ec-w64-mingw32 \
+        -DCMAKE_AR="$MINGW_BIN_DIR/arm64ec-w64-mingw32-ar" \
+        -DCMAKE_RANLIB="$MINGW_BIN_DIR/arm64ec-w64-mingw32-ranlib" \
+        -DCMAKE_DLLTOOL="$MINGW_BIN_DIR/arm64ec-w64-mingw32-dlltool" \
+        -DCMAKE_BUILD_TYPE=Release \
+        -DBUILD_FEXCONFIG=FALSE \
+        -DENABLE_LTO=FALSE \
+        -DBUILD_TESTS=FALSE \
+        -DBUILD_TESTING=FALSE \
+        -DBUILD_THUNKS=FALSE \
+        -DENABLE_ASSERTIONS=FALSE
+    PATH="$MINGW_BIN_DIR:$PATH" cmake --build "$BUILD_ARM64EC" --target arm64ecfex -j"$(nproc)"
+    cp -f "$BUILD_ARM64EC/Bin/libarm64ecfex.dll" "$DESTDIR/$PREFIX/lib/wine/aarch64-windows/arm64ecfex.dll"
+    cp -f "$BUILD_ARM64EC/Bin/libarm64ecfex.dll" "$DESTDIR/$PREFIX/lib/wine/aarch64-windows/libarm64ecfex.dll"
 fi
-rm -f "$STUB_SRC"
 
 # 5. Criar FEXLoader launcher
 cat << "LOADER_EOF" > "$DESTDIR/$PREFIX/bin/FEXLoader"

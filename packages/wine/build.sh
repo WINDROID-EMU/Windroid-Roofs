@@ -3,15 +3,22 @@ PKG_CATEGORY="Wine"
 PKG_PRETTY_NAME="Wine ($PKG_VER)"
 PKG_DOWNLOADABLE=1
 
-BLACKLIST_ARCH=aarch64
+if [ "$ARCH" = "aarch64" ]; then
+    export PATH="$INIT_DIR/cache/mingw/bin:$PATH"
+    WINE_ARCHS="aarch64,arm64ec,i386"
+    WINE_MINGW="$INIT_DIR/cache/mingw/bin/clang"
+else
+    WINE_ARCHS="i386,x86_64"
+    WINE_MINGW="gcc"
+fi
 
 GIT_URL="${LOCAL_WINE_SRC:-$INIT_DIR/../Windroid-wine}"
 GIT_COMMIT="93dec5c4c7244f69bf82d973189d2c83da3237ff"
-HOST_BUILD_CONFIGURE_ARGS="--enable-win64 --without-x"
+HOST_BUILD_CONFIGURE_ARGS="--enable-win64 --without-x --without-freetype"
 HOST_BUILD_FOLDER="$INIT_DIR/workdir/$package/wine-tools"
 HOST_BUILD_MAKE="make -j $(nproc) __tooldeps__ nls/all"
 OVERRIDE_PREFIX="$(realpath $PREFIX/../wine)"
-CONFIGURE_ARGS="--enable-archs=i386,x86_64 \
+CONFIGURE_ARGS="--enable-archs=$WINE_ARCHS \
 				--host=$TOOLCHAIN_TRIPLE \
 				--with-wine-tools=$INIT_DIR/workdir/$package/wine-tools \
 				--prefix=$OVERRIDE_PREFIX \
@@ -26,7 +33,7 @@ CONFIGURE_ARGS="--enable-archs=i386,x86_64 \
 				--with-gstreamer \
 				--with-opengl \
 				--with-gnutls \
-				--with-mingw=gcc \
+				--with-mingw=$WINE_MINGW \
 				--with-xinput \
 				--with-xinput2 \
 				--enable-nls \
